@@ -135,9 +135,10 @@ function PickupPage({ screen }: {screen:"pickup"|"pickup-address"|"pickup-schedu
     if(!address.contact_name||!address.contact_phone||!address.house_number||!address.street||!address.area||!address.city||!address.postal_code){setSubmitError("Complete the pickup contact and address details before submitting.");return;}
     setSubmitting(true);
     try{
-      const {data:{user:existingUser},error:authError}=await supabase.auth.getUser();
-      if(authError)throw authError;
-      let user=existingUser;
+      // getSession returns session:null without an AuthSessionMissingError for first-time guests.
+      const {data:{session},error:sessionError}=await supabase.auth.getSession();
+      if(sessionError)throw sessionError;
+      let user=session?.user??null;
       if(!user){
         const {data:guestData,error:guestError}=await supabase.auth.signInAnonymously({options:{data:{full_name:address.contact_name,phone:address.contact_phone}}});
         if(guestError)throw new Error(`Guest pickup is unavailable. Enable Anonymous Sign-Ins in Supabase Authentication settings, then retry. ${guestError.message}`);
@@ -148,7 +149,7 @@ function PickupPage({ screen }: {screen:"pickup"|"pickup-address"|"pickup-schedu
       const timeHour=Number(time.match(/\d+/)?.[0]??9);const hour24=(timeHour%12)+(time.includes("PM")?12:0);
       const scheduledAt=new Date(`2026-12-${dateMatch.padStart(2,"0")}T${String(hour24).padStart(2,"0")}:00:00`).toISOString();
       const fullAddress=[address.house_number,address.street,address.area].filter(Boolean).join(", ");
-      const {data:request,error:requestError}=await supabase.from("pickup_requests").insert({user_id:user.id,status:"requested",pickup_address:fullAddress,city:address.city,postal_code:address.postal_code,contact_name:address.contact_name,contact_phone:address.contact_phone,scheduled_at:scheduledAt,notes:saved.notes??""}).select("id").single();
+      const {data:request,error:requestError}=await supabase.from("pickup_requests").insert({user_id:user.id,status:"requested",pickup_address:fullAddress,city:address.city,postal_code:address.postal_code,contact_name:address.contact_name,contact_email:address.email??null,contact_phone:address.contact_phone,scheduled_at:scheduledAt,notes:saved.notes??""}).select("id").single();
       if(requestError)throw requestError;
       const {error:itemsError}=await supabase.from("pickup_items").insert(selected.map(([category,quantity])=>({pickup_request_id:request.id,category,item_name:category,quantity})));
       if(itemsError)throw new Error(`Pickup request ${request.id} was created, but its items could not be saved: ${itemsError.message}`);
