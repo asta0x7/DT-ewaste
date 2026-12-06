@@ -17,7 +17,7 @@ export type Screen =
 
 const pageLinks = [
   ["Home", "/"], ["About Us", "/about"], ["Global Reports", "/reports"],
-  ["Home Pickup", "/pickup"], ["Find Centers", "/centers"], ["Rewards", "/#rewards"], ["Feedback", "/feedback"],
+  ["Home Pickup", "/pickup"], ["Find Centers", "/centers"], ["Rewards", "/rewards"], ["Feedback", "/feedback"],
 ] as const;
 
 function Header({ active = "" }: { active?: string }) {
@@ -232,7 +232,9 @@ function AuthPage({ screen }: {screen:"register"|"login"|"verification"|"forgot"
         return;
       }
       setAuthMessage("Signed in successfully.");
-      router.push(screen === "admin-login" ? "/admin" : "/pickup");
+      const requestedNext = screen === "login" ? new URLSearchParams(window.location.search).get("next") : null;
+      const safeNext = requestedNext?.startsWith("/") && !requestedNext.startsWith("//") ? requestedNext : "/pickup";
+      router.push(screen === "admin-login" ? "/admin" : safeNext);
     } catch (requestError) {
       setAuthMessage(requestError instanceof Error ? requestError.message : "The request failed. Check your internet connection and Supabase settings.");
     } finally {
