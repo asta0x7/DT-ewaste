@@ -14,9 +14,13 @@ type Pickup = {
   contact_phone: string;
   pickup_address: string;
   city: string;
+  postal_code?: string | null;
   scheduled_at: string;
   created_at: string;
+  items_summary?: string;
 };
+
+type PickupItem = { pickup_request_id: string; category: string; item_name: string; quantity: number };
 
 type RewardClaim = {
   id: string;
@@ -66,6 +70,29 @@ function downloadCsv(rows: Pickup[]) {
   URL.revokeObjectURL(url);
 }
 
+function pickupEmail(pickup: Pickup, users: DirectoryUser[]) {
+  return pickup.contact_email?.trim() || users.find(user => user.user_id === pickup.user_id)?.email || "";
+}
+
+function emailDraftHref(pickup: Pickup, email: string) {
+  const subject = `NEXUS pickup update: ${pickup.status.replaceAll("_", " ")} · ${pickup.id}`;
+  const body = [
+    `Hello ${pickup.contact_name || "there"},`,
+    "",
+    "Here is the latest update for your NEXUS pickup request:",
+    `Booking ID: ${pickup.id}`,
+    `Status: ${pickup.status.replaceAll("_", " ")}`,
+    `Scheduled: ${pickup.scheduled_at ? new Date(pickup.scheduled_at).toLocaleString() : "Not scheduled"}`,
+    `Contact phone: ${pickup.contact_phone}`,
+    `Pickup address: ${pickup.pickup_address}, ${pickup.city}${pickup.postal_code ? ` ${pickup.postal_code}` : ""}`,
+    `Items: ${pickup.items_summary || "Item details unavailable"}`,
+    "",
+    "Thank you,",
+    "NEXUS team",
+  ].join("\n");
+  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
 export default function AdminDashboard() {
   const router = useRouter();
   const [checking, setChecking] = useState(true);
@@ -92,7 +119,7 @@ export default function AdminDashboard() {
     setLoading(true);
     try {
       const [pickupResult, usersResult, directoryResult, centersResult, openResult, claimsResult, pendingClaimsResult] = await Promise.all([
-        supabase.from("pickup_requests").select("id,user_id,status,contact_name,contact_email,contact_phone,pickup_address,city,scheduled_at,created_at", { count: "exact" }).order("created_at", { ascending: false }).limit(100),
+        supabase.from("pickup_requests").select("id,user_id,status,contact_name,contact_email,contact_phone,pickup_address,city,postal_code,scheduled_at,created_at", { count: "exact" }).order("created_at", { ascending: false }).limit(100),
         supabase.from("profiles").select("id", { count: "exact", head: true }),
         supabase.rpc("admin_list_users"),
         supabase.from("recycling_centers").select("id", { count: "exact", head: true }),
@@ -103,9 +130,19 @@ export default function AdminDashboard() {
       const firstError = pickupResult.error ?? usersResult.error ?? centersResult.error ?? openResult.error;
       if (firstError) setError(`${firstError.message} If this is an RLS error, run the admin policies in supabase/admin-policies.sql.`);
       else setError("");
+      const pickupRows = pickupResult.data ?? [];
+      let itemsByPickup = new Map<string, string[]>();
+      if (pickupRows.length) {
+        const { data: itemRows } = await supabase.from("pickup_items").select("pickup_request_id,category,item_name,quantity").in("pickup_request_id", pickupRows.map(pickup => pickup.id));
+        for (const item of (itemRows ?? []) as PickupItem[]) {
+          const lines = itemsByPickup.get(item.pickup_request_id) ?? [];
+          lines.push(`${item.item_name || item.category} × ${item.quantity}`);
+          itemsByPickup.set(item.pickup_request_id, lines);
+        }
+      }
       setUserDirectoryNotice(directoryResult.error ? "Run supabase/admin-user-directory.sql in the Supabase SQL Editor to enable this secure user directory." : "");
       setRewardNotice(claimsResult.error || pendingClaimsResult.error ? "Reward management needs the setup in supabase/rewards.sql. Run that script in the Supabase SQL Editor." : "");
-      setPickups(pickupResult.data ?? []);
+      setPickups(pickupRows.map(pickup => ({ ...pickup, items_summary: (itemsByPickup.get(pickup.id) ?? []).join(", ") })));
       setClaims(claimsResult.data ?? []);
       setDirectoryUsers(directoryResult.data ?? []);
       setStats({
@@ -248,7 +285,7 @@ export default function AdminDashboard() {
         <section id="pickups" className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/[0.02]">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4"><div><h2 className="text-sm font-semibold text-green-950">Pickup requests</h2><p className="mt-1 text-[11px] text-slate-500">Search, filter, export and update the latest 100 requests.</p></div><button onClick={() => downloadCsv(visiblePickups)} disabled={!visiblePickups.length} className="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">↓ Export visible as CSV</button></div>
           <div className="grid gap-2 border-b border-slate-100 p-4 sm:grid-cols-[1fr_220px]"><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search name, phone, address or city" aria-label="Search pickup requests" className="rounded-lg border border-slate-200 px-3 py-2.5 text-xs outline-none focus:border-green-500"/><select value={statusFilter} onChange={event => setStatusFilter(event.target.value)} aria-label="Filter pickup requests by status" className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"><option value="all">All statuses</option>{statuses.map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select></div>
-          {loading ? <p className="p-8 text-center text-xs text-slate-400">Loading requests…</p> : visiblePickups.length === 0 ? <p className="p-8 text-center text-xs text-slate-500">No requests match these filters.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[1000px] text-left text-xs"><thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wide text-slate-400"><tr><th className="px-5 py-3">Customer name</th><th className="px-5 py-3">Email / phone</th><th className="px-5 py-3">Pickup location</th><th className="px-5 py-3">Scheduled</th><th className="px-5 py-3">Request status</th><th className="px-5 py-3">Update</th></tr></thead><tbody className="divide-y divide-slate-100">{visiblePickups.map(pickup => <tr key={pickup.id} className="hover:bg-slate-50/70"><td className="px-5 py-4 font-semibold text-slate-800">{pickup.contact_name || "Name not provided"}</td><td className="px-5 py-4 text-slate-600"><p>{pickup.contact_email || "—"}</p><p className="mt-1 text-[10px] text-slate-400">{pickup.contact_phone}</p></td><td className="max-w-[260px] px-5 py-4 text-slate-600">{pickup.pickup_address}, {pickup.city}</td><td className="px-5 py-4 text-slate-600">{pickup.scheduled_at ? new Date(pickup.scheduled_at).toLocaleString() : "Not scheduled"}</td><td className="px-5 py-4"><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-medium capitalize text-emerald-800">{pickup.status.replaceAll("_", " ")}</span></td><td className="px-5 py-4"><select aria-label={`Update status for ${pickup.contact_name}`} disabled={busyId === pickup.id} value={pickup.status} onChange={event => void updateStatus(pickup.id, event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[10px] disabled:opacity-50">{statuses.map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select></td></tr>)}</tbody></table><p className="border-t border-slate-100 px-5 py-3 text-[10px] text-slate-400">Showing {visiblePickups.length} of the latest {pickups.length} requests</p></div>}
+          {loading ? <p className="p-8 text-center text-xs text-slate-400">Loading requests…</p> : visiblePickups.length === 0 ? <p className="p-8 text-center text-xs text-slate-500">No requests match these filters.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[1120px] text-left text-xs"><thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wide text-slate-400"><tr><th className="px-5 py-3">Customer name</th><th className="px-5 py-3">Email / phone</th><th className="px-5 py-3">Pickup location</th><th className="px-5 py-3">Scheduled</th><th className="px-5 py-3">Request status</th><th className="px-5 py-3">Update</th><th className="px-5 py-3">Manual email</th></tr></thead><tbody className="divide-y divide-slate-100">{visiblePickups.map(pickup => { const email = pickupEmail(pickup, directoryUsers); return <tr key={pickup.id} className="hover:bg-slate-50/70"><td className="px-5 py-4 font-semibold text-slate-800">{pickup.contact_name || "Name not provided"}</td><td className="px-5 py-4 text-slate-600"><p>{pickupEmail(pickup, directoryUsers) || "—"}</p><p className="mt-1 text-[10px] text-slate-400">{pickup.contact_phone}</p></td><td className="max-w-[260px] px-5 py-4 text-slate-600">{pickup.pickup_address}, {pickup.city}</td><td className="px-5 py-4 text-slate-600">{pickup.scheduled_at ? new Date(pickup.scheduled_at).toLocaleString() : "Not scheduled"}</td><td className="px-5 py-4"><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-medium capitalize text-emerald-800">{pickup.status.replaceAll("_", " ")}</span></td><td className="px-5 py-4"><select aria-label={`Update status for ${pickup.contact_name}`} disabled={busyId === pickup.id} value={pickup.status} onChange={event => void updateStatus(pickup.id, event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[10px] disabled:opacity-50">{statuses.map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select></td><td className="px-5 py-4"><button type="button" disabled={!email} onClick={() => { window.location.href = emailDraftHref(pickup, email); }} title={email ? "Open a prefilled draft in your email app" : "No customer email is available"} className="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-semibold text-green-800 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-40">✉ Compose</button></td></tr>; })}</tbody></table><p className="border-t border-slate-100 px-5 py-3 text-[10px] text-slate-400">Showing {visiblePickups.length} of the latest {pickups.length} requests</p></div>}
         </section>
         <section id="rewards" className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/[0.02]">
           <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-green-950">Reward redemption requests</h2><p className="mt-1 text-[11px] text-slate-500">Review member requests and update fulfillment status.</p></div>
