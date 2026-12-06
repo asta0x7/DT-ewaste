@@ -1,5 +1,6 @@
 -- Run after creating public.pickup_requests and public.pickup_items.
--- Authenticated users can only create/read their own pickup records.
+-- Signed-in members and anonymous guest sessions can only create/read their own pickup records.
+-- Supabase anonymous sign-ins use the authenticated database role and satisfy auth.uid() = user_id.
 -- Admins can read all requests and update request status using app_metadata.role.
 
 alter table public.pickup_requests enable row level security;

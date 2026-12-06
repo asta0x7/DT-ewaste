@@ -107,7 +107,7 @@ function FiltersPage() {
 const pickupItems=["Smartphones","Laptops","Desktop Computers","Televisions","Batteries","Printers","Tablets","Computer Accessories","Other Electronics"];
 const flowSteps=[["Electronics","/pickup"],["Address","/pickup/address"],["Schedule","/pickup/schedule"],["Review","/pickup/review"],["Confirmed","/pickup/success"]] as const;
 function PickupProgress({ current }: { current: number }) { return <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-5">{flowSteps.map(([label,href],i)=><Link key={label} href={i<current?href:"#"} className={`rounded-lg px-3 py-3 text-[10px] font-medium ${current===i?"bg-emerald-50 text-green-700":"bg-white text-slate-500"}`}>{i+1} &nbsp;{label}</Link>)}</div>; }
-function PickupFrame({ title, children, step }: { title?:string; children:React.ReactNode; step:number }) { return <SiteFrame active="Home Pickup"><main className="mx-auto max-w-[1440px] px-6 py-8 md:px-16"><Eyebrow>SMART RECYCLING / HOME PICKUP</Eyebrow><h1 className="mt-2 text-3xl font-bold text-green-950">Recycle From Your Doorstep.</h1><p className="mt-2 text-xs text-slate-500">A few simple steps to give your electronics a responsible next chapter.</p><div className="mt-5"><PickupProgress current={step}/></div>{children}</main></SiteFrame>; }
+function PickupFrame({ title, children, step }: { title?:string; children:React.ReactNode; step:number }) { return <SiteFrame active="Home Pickup"><main className="mx-auto max-w-[1440px] px-6 py-8 md:px-16"><Eyebrow>SMART RECYCLING / HOME PICKUP</Eyebrow><h1 className="mt-2 text-3xl font-bold text-green-950">Recycle From Your Doorstep.</h1><p className="mt-2 text-xs text-slate-500">A few simple steps to give your electronics a responsible next chapter. No NEXUS account needed.</p><div className="mt-5"><PickupProgress current={step}/></div>{children}</main></SiteFrame>; }
 function PickupPage({ screen }: {screen:"pickup"|"pickup-address"|"pickup-schedule"|"pickup-review"|"pickup-success"}) {
   const router=useRouter();
   const [counts,setCounts]=useState<Record<string,number>>({Smartphones:1,Laptops:1});
@@ -135,8 +135,15 @@ function PickupPage({ screen }: {screen:"pickup"|"pickup-address"|"pickup-schedu
     if(!address.contact_name||!address.contact_phone||!address.house_number||!address.street||!address.area||!address.city||!address.postal_code){setSubmitError("Complete the pickup contact and address details before submitting.");return;}
     setSubmitting(true);
     try{
-      const {data:{user},error:authError}=await supabase.auth.getUser();
-      if(authError||!user){setSubmitError("Sign in to your NEXUS account before submitting a pickup request.");return;}
+      const {data:{user:existingUser},error:authError}=await supabase.auth.getUser();
+      if(authError)throw authError;
+      let user=existingUser;
+      if(!user){
+        const {data:guestData,error:guestError}=await supabase.auth.signInAnonymously({options:{data:{full_name:address.contact_name,phone:address.contact_phone}}});
+        if(guestError)throw new Error(`Guest pickup is unavailable. Enable Anonymous Sign-Ins in Supabase Authentication settings, then retry. ${guestError.message}`);
+        user=guestData.user;
+      }
+      if(!user){setSubmitError("Could not start a guest session. Please try again.");return;}
       const dateMatch=String(day).match(/\d+/)?.[0]??"08";
       const timeHour=Number(time.match(/\d+/)?.[0]??9);const hour24=(timeHour%12)+(time.includes("PM")?12:0);
       const scheduledAt=new Date(`2026-12-${dateMatch.padStart(2,"0")}T${String(hour24).padStart(2,"0")}:00:00`).toISOString();
